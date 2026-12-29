@@ -130,16 +130,23 @@ def export_sqlite():
 
             _, field_def = create_field_sql(object_details, sqlite=True)
 
-            import_sql = f"""
-            .mode csv
-            CREATE TABLE "{target_object_type}" ({field_def} {' '.join(fks)}) ;
-            .import '{tmpdirname}/{object_type}.csv' "{target_object_type}" """
+            import_sql = dedent(
+                f"""
+                .mode csv
+                CREATE TABLE "{target_object_type}" ({field_def} {' '.join(fks)}) ;
+                .import '{tmpdirname}/{object_type}.csv' "{target_object_type}"
+                """
+            )
+
+            # SQLite's CSV import reads a missing converted amount as empty text.
+            if object_type in ("transaction", "transaction_breakdown"):
+                import_sql += f"UPDATE {target_object_type} SET value_usd = NULL WHERE value_usd = '';"
 
             logger.debug(import_sql)
 
             subprocess.run(
                 ["sqlite3", f"{sqlite_file}"],
-                input=dedent(import_sql),
+                input=import_sql,
                 text=True,
                 check=True,
             )
