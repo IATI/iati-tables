@@ -679,17 +679,32 @@ def transaction_breakdown():
                 drop table if exists transaction_breakdown;
                 create table transaction_breakdown AS
 
-                with sector_count AS (
+                with activity_sectors AS (
                     select
-                        _link_activity,
-                        code,
-                        codename,
+                        _link_activity, code, codename,
+                        coalesce(vocabulary, '1') as vocabulary,
                         coalesce(percentage, 100) as percentage,
-                        count(*) over activity AS cou,
-                        sum(coalesce(percentage, 100)) over activity AS total_percentage
-                    FROM sector
-                    where coalesce(vocabulary, '1') = '1'
-                    and coalesce(percentage, 100) <> 0 window activity as (partition by _link_activity)),
+                        min(coalesce(vocabulary, '1')) over (partition by _link_activity) as preferred_vocabulary
+                    from sector
+                    where (coalesce(vocabulary, '1') = '1' and coalesce(percentage, 100) <> 0)
+                        or (vocabulary = '2' and coalesce(percentage, 100) > 0)
+                ),
+
+                -- Rebase percentages only within the selected DAC vocabulary.
+                sector_count AS (
+                    select *, sum(percentage) over (partition by _link_activity) as total_percentage
+                    from activity_sectors
+                    where vocabulary = preferred_vocabulary
+                ),
+
+                -- Only one code is allowed per transaction and vocabulary. Ignore conflicting fallback codes.
+                transaction_sector_2 AS (
+                    select _link_transaction, min(code) as code, min(codename) as codename
+                    from transaction_sector
+                    where vocabulary = '2' and code <> ''
+                    group by _link_transaction
+                    having min(code) = max(code)
+                ),
 
                 country_100 AS (
                     SELECT _link_activity from recipientcountry group by 1 having sum(coalesce(percentage, 100)) >= 100
@@ -737,8 +752,10 @@ def transaction_breakdown():
                     t.transactiontype_code,
                     t.transactiontype_codename,
                     t.transactiondate_isodate,
-                    coalesce(t.sector_code, sc.code) sector_code,
-                    coalesce(t.sector_codename, sc.codename) sector_codename,
+                    case when sc.vocabulary is not null then sc.code
+                        else coalesce(t.sector_code, ts.code) end as sector_code,
+                    case when sc.vocabulary is not null then sc.codename
+                        else coalesce(t.sector_codename, ts.codename) end as sector_codename,
                     coalesce(t.recipientcountry_code, cr.country_code) recipientcountry_code,
                     coalesce(t.recipientcountry_codename, cr.country_codename) recipientcountry_codename,
                     coalesce(t.recipientregion_code, cr.region_code) recipientregion_code,
@@ -758,11 +775,18 @@ def transaction_breakdown():
                     (
                         coalesce(sc.percentage/sc.total_percentage, 1) *
                         coalesce(cr.percentage/cr.total_percentage, 1)
-                    ) AS percentage_used
-                from
-                transaction t
-                left join
-                sector_count sc on t._link_activity = sc._link_activity and t.sector_code is null
+                    ) AS percentage_used,
+                    case
+                        when t.sector_code is not null then '1'
+                        when sc.code is not null then sc.vocabulary
+                        when sc.vocabulary is null and ts.code is not null then '2'
+                    end as sector_vocabulary
+                from transaction t
+                left join transaction_sector_2 ts on t._link = ts._link_transaction and t.sector_code is null
+                left join sector_count sc
+                    on t._link_activity = sc._link_activity
+                    and t.sector_code is null
+                    and (sc.vocabulary = '1' or ts.code is null)
                 left join country_region cr
                     on t._link_activity = cr._link_activity
                     and coalesce(t.recipientregion_code, t.recipientcountry_code) is null
@@ -795,6 +819,7 @@ def transaction_breakdown():
                     sum(case when transactiontype_code is not null then 1 else 0 end) transactiontype_code,
                     sum(case when transactiontype_codename is not null then 1 else 0 end) transactiontype_codename,
                     sum(case when transactiondate_isodate is not null then 1 else 0 end) transactiondate_isodate,
+                    count(sector_vocabulary) as sector_vocabulary,
                     sum(case when sector_code is not null then 1 else 0 end) sector_code,
                     sum(case when sector_codename is not null then 1 else 0 end) sector_codename,
                     sum(case when recipientcountry_code is not null then 1 else 0 end) recipientcountry_code,
@@ -928,6 +953,14 @@ def transaction_breakdown():
                     'Percentage of transaction this row represents',
                     18
                 );
+                insert into _fields values (
+                    'transaction_breakdown',
+                    'sector_vocabulary',
+                    'string',
+                    :sector_vocabulary,
+                    'DAC sector vocabulary (1 for 5-digit codes, 2 for 3-digit codes)',
+                    19
+                );
                 """
             ),
             {
@@ -940,6 +973,7 @@ def transaction_breakdown():
                 "transactiontype_codename": result.transactiontype_codename,
                 "transactiondate_isodate": result.transactiondate_isodate,
                 "sector_code": result.sector_code,
+                "sector_vocabulary": result.sector_vocabulary,
                 "sector_codename": result.sector_codename,
                 "recipientcountry_code": result.recipientcountry_code,
                 "recipientcountry_codename": result.recipientcountry_codename,

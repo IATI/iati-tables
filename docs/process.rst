@@ -110,3 +110,19 @@ Transaction Splitting
 IATI Tables transforms the :code:`transaction` (:code:`trans`) table to proportionally split the transaction values across multiple sectors or countries/regions.
 
 It follows the same methodology set out in the `CDFD documentation <https://docs.countrydata.iatistandard.org/en/latest/processing/#transaction-splitting>`_.
+
+In :code:`transaction_breakdown`, :code:`sector_vocabulary` identifies the DAC
+vocabulary used for :code:`sector_code`. Five-digit purpose codes (vocabulary
+:code:`1`, the default) take precedence. If none are available, the breakdown
+uses three-digit sector categories (vocabulary :code:`2`). When neither is
+available, both fields are blank.
+
+A transaction can specify :iati-reference:`iati-activities/iati-activity/transaction/sector`
+once per vocabulary. If a transaction lists conflicting three-digit codes,
+the breakdown ignores those codes.
+
+For activity-level sectors the percentages are rebased within the selected
+vocabulary before splitting by country or region. For example, a USD 100
+transaction with two activity sectors in vocabulary :code:`2` at 25% and 75%
+produces USD 25 and USD 75. Adding a single vocabulary :code:`1` sector at
+100% assigns all USD 100 to that sector.
