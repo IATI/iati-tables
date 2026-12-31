@@ -1,3 +1,4 @@
+import contextlib
 import datetime
 import json
 from decimal import Decimal
@@ -10,7 +11,7 @@ from deepdiff import DeepDiff
 from iatikit.data.dataset import Dataset
 from sqlalchemy import text
 
-from iati_tables import run_all
+from iati_tables import modelling, run_all
 from iati_tables.database import get_engine
 
 mock_iatikit_data = MagicMock()
@@ -229,3 +230,79 @@ def test_description_narrative():
             },
         ],
     )
+
+
+def test_transaction_sector() -> None:
+    # The fixture also has two activity sectors. Use the transaction's own sector once.
+    with get_engine().begin() as connection:
+        rows = connection.execute(
+            text(
+                """
+                SELECT sector_code, sector_vocabulary, value, percentage_used
+                FROM transaction_breakdown WHERE _link_transaction = '1.transaction.0'
+                """
+            )
+        ).all()
+        field = connection.execute(
+            text(
+                """
+                SELECT type, count FROM _fields
+                WHERE table_name = 'transaction_breakdown' AND field = 'sector_vocabulary'
+                """
+            )
+        ).one()
+        coded = connection.execute(
+            text("SELECT count(sector_code) FROM transaction_breakdown")
+        ).scalar_one()
+    assert rows == [("111", "2", 1000, 1)]
+    assert field == ("string", coded)
+
+
+def test_sector_splits() -> None:
+    # Run the breakdown in one uncommitted transaction to leave the pipeline tables intact.
+    with get_engine().connect() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO transaction (_link, _link_activity, sector_code, value, value_usd) VALUES
+                    ('a', 'split', NULL, 100, 200),
+                    ('b', 'both', NULL, 100, 200),
+                    ('c', 'split', '11110', 100, 200),
+                    ('d', 'other', NULL, 100, 200),
+                    ('e', 'other', NULL, 100, 200);
+                INSERT INTO sector (_link_activity, vocabulary, code, percentage) VALUES
+                    ('split', '2', '111', 20), ('split', '2', '112', 60), ('split', '1', '11110', 0),
+                    ('both', NULL, '11110', 50), ('both', '1', '11220', 50),
+                    ('both', '2', '111', 100), ('other', '99', 'A1', 100);
+                INSERT INTO recipientcountry (_link_activity, code, percentage) VALUES
+                    ('split', 'AF', 50), ('split', 'AG', 50);
+                INSERT INTO transaction_sector (_link_transaction, vocabulary, code) VALUES
+                    ('b', '2', '121'), ('c', '2', '111'),
+                    ('e', '2', '111'), ('e', '2', '112');
+                """
+            )
+        )
+        with mock.patch.object(modelling, "get_engine") as engine:
+            engine.return_value.begin.return_value = contextlib.nullcontext(connection)
+            modelling.transaction_breakdown()
+        rows = connection.execute(
+            text(
+                """
+                SELECT _link_transaction, sector_code, sector_vocabulary, recipientcountry_code, value, value_usd
+                FROM transaction_breakdown WHERE _link_transaction IN ('a', 'b', 'c', 'd', 'e')
+                ORDER BY _link_transaction, sector_code, recipientcountry_code
+                """
+            )
+        ).all()
+    assert rows == [
+        ("a", "111", "2", "AF", 12.5, 25),
+        ("a", "111", "2", "AG", 12.5, 25),
+        ("a", "112", "2", "AF", 37.5, 75),
+        ("a", "112", "2", "AG", 37.5, 75),
+        ("b", "11110", "1", None, 50, 100),
+        ("b", "11220", "1", None, 50, 100),
+        ("c", "11110", "1", "AF", 50, 100),
+        ("c", "11110", "1", "AG", 50, 100),
+        ("d", None, None, None, 100, 200),
+        ("e", None, None, None, 100, 200),
+    ]
