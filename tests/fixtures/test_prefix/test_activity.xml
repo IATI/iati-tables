@@ -357,6 +357,42 @@ starts-->
       <aid-type code="1" vocabulary="2" />
       <tied-status code="3" />
     </transaction>
+    <transaction>
+      <transaction-type code="1" />
+      <transaction-date iso-date="2012-01-01" />
+      <value currency="EUR" value-date="2012-02-01">1000</value>
+      <recipient-country code="TM" />
+    </transaction>
+    <transaction>
+      <transaction-type code="1" />
+      <transaction-date iso-date="2012-03-01" />
+      <value currency="EUR" value-date="2012-03-01">1000</value>
+      <recipient-country code="TM" />
+    </transaction>
+    <transaction>
+      <transaction-type code="1" />
+      <transaction-date iso-date="2012-04-01" />
+      <value currency="GBP" value-date="2012-04-01">1000</value>
+      <recipient-country code="TM" />
+    </transaction>
+    <transaction>
+      <transaction-type code="1" />
+      <transaction-date iso-date="2012-05-01" />
+      <value value-date="2012-05-01">1000</value>
+      <recipient-country code="TM" />
+    </transaction>
+    <transaction>
+      <transaction-type code="1" />
+      <transaction-date iso-date="2012-06-01" />
+      <value currency="ZAR" value-date="2012-06-01">1000</value>
+      <recipient-country code="TM" />
+    </transaction>
+    <transaction>
+      <transaction-type code="1" />
+      <transaction-date iso-date="2012-07-01" />
+      <value currency="XPF" value-date="2012-07-01">1000</value>
+      <recipient-country code="TM" />
+    </transaction>
     <!--transaction
     ends-->
 

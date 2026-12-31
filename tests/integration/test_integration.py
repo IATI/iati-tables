@@ -1,5 +1,7 @@
 import datetime
 import json
+import sqlite3
+from contextlib import closing
 from decimal import Decimal
 from typing import Any
 from unittest import mock
@@ -12,6 +14,7 @@ from sqlalchemy import text
 
 from iati_tables import run_all
 from iati_tables.database import get_engine
+from iati_tables.export import output_path
 
 mock_iatikit_data = MagicMock()
 mock_iatikit_data.datasets = {
@@ -27,8 +30,50 @@ mock_iatikit.data.return_value = mock_iatikit_data
 @mock.patch("iati_tables.load.iatikit", mock_iatikit)
 @mock.patch("iati_tables.modelling.iatikit", mock_iatikit)
 @mock.patch("iati_tables.download_registry", MagicMock())
-def run_pipeline() -> None:
+@mock.patch("iati_tables.modelling.requests")
+def run_pipeline(requests: MagicMock) -> None:
+    requests.get.return_value.text = (
+        "Date,Rate,Currency,Frequency,Source,Country code,Country\n"
+        "2012-01-31,1.6,EUR,M,IMF,BG,Bulgaria\n"
+        "2012-01-31,0.8,EUR,M,IMF,U2,Euro Area\n"
+        "2012-02-29,0.5,EUR,M,IMF,U2,Euro Area\n"
+        "2012-04-30,0,GBP,M,IMF,GB,United Kingdom\n"
+        "2012-06-30,9,ZAR,M,IMF,NA,Namibia\n"
+        "2012-06-30,8,ZAR,M,IMF,ZA,South Africa\n"
+        "2012-07-31,85,XPF,M,IMF,NC,New Caledonia\n"
+        "2012-07-31,90,XPF,M,IMF,PF,French Polynesia\n"
+    )
     run_all(refresh=False)
+
+
+# The same transaction date can have different value dates. March has no
+# EUR rate, April's GBP rate is zero and May inherits the activity's USD.
+# For June use South Africa's own quote. July has two equally ranked rates.
+EXPECTED_USD = [1250, 2000, None, None, 1000, 125, None]
+
+
+def conversion_query(table: str) -> str:
+    if table == "transaction_breakdown":
+        # One transaction may be split across several sectors or countries.
+        return """
+            SELECT SUM(value_usd) FROM transaction_breakdown
+            GROUP BY _link_transaction, value_valuedate ORDER BY value_valuedate
+        """
+    return f"SELECT value_usd FROM {table} ORDER BY value_valuedate"
+
+
+@pytest.mark.parametrize("table", ["transaction", "transaction_breakdown"])
+def test_monthly_conversion(table: str) -> None:
+    with get_engine().begin() as connection:
+        rows = connection.execute(text(conversion_query(table)))
+        assert list(rows.scalars()) == EXPECTED_USD
+
+
+@pytest.mark.parametrize("table", ["trans", "transaction_breakdown"])
+def test_sqlite_conversion(table: str) -> None:
+    with closing(sqlite3.connect(output_path / "iati.sqlite")) as db:
+        rows = db.execute(conversion_query(table))
+        assert [row[0] for row in rows] == EXPECTED_USD
 
 
 def assert_table_contents(table_name: str, expected_rows: list[dict[str, Any]]) -> None:

@@ -563,31 +563,23 @@ def augment_transaction():
                 """
                 drop table if exists _monthly_currency;
                 create table _monthly_currency as
-                    select distinct on (substring(date, 1,7), currency) substring(date, 1,7) yearmonth, rate, currency
-                    from _exchange_rates;
+                    with ranked as (
+                        select substring(date, 1, 7) as yearmonth, upper(currency) as currency, rate,
+                            case
+                                -- IMF currency unions (EUR, XAF, XCD, XOF), then national issuers.
+                                when country_code in ('U2', '5X', '5Y', '7A') then 1
+                                when country_code = left(upper(currency), 2) then 2
+                                else 3
+                            end as priority
+                        from _exchange_rates
+                    )
+                    select distinct on (currency, yearmonth) yearmonth, currency,
+                        case when min(rate) = max(rate) then min(rate) end as rate
+                    from ranked
+                    group by currency, yearmonth, priority
+                    order by currency, yearmonth, priority;
                 """
             )
-        )
-
-        _create_table(
-            "tmp_transaction_usd",
-            connection,
-            """
-            select
-                t._link,
-                case
-                    when coalesce(value_currency, activity.defaultcurrency) = 'USD' then value
-                    when rate = 0 then null
-                    else value / rate
-                end value_usd
-            from
-                transaction t
-            join
-                activity using (_link_activity)
-            left join _monthly_currency mc
-                on greatest(substring(value_valuedate::text, 1,7), to_char(current_date-60, 'yyyy-mm')) = yearmonth
-                and lower(coalesce(value_currency, activity.defaultcurrency)) =  lower(currency)
-           """,
         )
 
         _create_table(
@@ -604,13 +596,19 @@ def augment_transaction():
             "tmp_transaction",
             connection,
             """SELECT
-                   t.*, value_usd, ts.code as sector_code, ts.codename as sector_codename
-               FROM
-                   transaction t
-               LEFT JOIN
-                    tmp_transaction_sector ts on t._link = ts._link_transaction
-               LEFT JOIN
-                    tmp_transaction_usd usd on t._link = usd._link
+                   t.*,
+                   case
+                       when activity._link_activity is null then null
+                       when upper(coalesce(t.value_currency, activity.defaultcurrency)) = 'USD' then t.value
+                       else t.value / nullif(mc.rate, 0)
+                   end as value_usd,
+                   ts.code as sector_code, ts.codename as sector_codename
+               FROM transaction t
+               LEFT JOIN activity using (_link_activity)
+               LEFT JOIN _monthly_currency mc
+                   ON substring(t.value_valuedate::text, 1, 7) = mc.yearmonth
+                   AND upper(coalesce(t.value_currency, activity.defaultcurrency)) = mc.currency
+               LEFT JOIN tmp_transaction_sector ts on t._link = ts._link_transaction
             """,
         )
 
@@ -661,7 +659,6 @@ def augment_transaction():
         connection.execute(
             text(
                 """
-                drop table if exists tmp_transaction_usd;
                 drop table if exists tmp_transaction_sector;
                 drop table if exists transaction;
                 alter table tmp_transaction rename to transaction;

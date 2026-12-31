@@ -99,10 +99,16 @@ Currency Conversion
 
 IATI Tables converts the :iati-reference:`iati-activities/iati-activity/transaction/value` element to USD.
 
-This is calculated by pulling the `Code for IATI IMF exchange rates dataset <https://github.com/codeforIATI/imf-exchangerates>`_,
-and using the transaction's :code:`@value-date` attribute to determine the exchange rate to use.
+The currency comes from the transaction value, or from the activity's default currency if omitted.
+USD amounts stay unchanged. Other amounts are divided by the end-of-month rate for the month of
+:code:`@value-date` in the `Code for IATI IMF exchange rates dataset <https://github.com/codeforIATI/imf-exchangerates>`_.
 
-The result is stored in the transaction (:code:`trans`) table in a new column :code:`value_usd`.
+Where several countries report the same currency, prefer the IMF currency union series
+for EUR, XAF, XCD and XOF. Otherwise prefer the country whose code matches the first
+two letters of the currency code (for example, ZA for ZAR). If equally ranked rates
+disagree, the rate is zero or there is no rate for that month,
+:code:`value_usd` is :code:`NULL` in both :code:`trans` and
+:code:`transaction_breakdown`. Rates from other months are never substituted.
 
 Transaction Splitting
 ---------------------
