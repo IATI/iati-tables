@@ -52,19 +52,27 @@ def run_pipeline(requests: MagicMock) -> None:
 EXPECTED_USD = [1250, 2000, None, None, 1000, 125, None]
 
 
+def conversion_query(table: str) -> str:
+    if table == "transaction_breakdown":
+        # One transaction may be split across several sectors or countries.
+        return """
+            SELECT SUM(value_usd) FROM transaction_breakdown
+            GROUP BY _link_transaction, value_valuedate ORDER BY value_valuedate
+        """
+    return f"SELECT value_usd FROM {table} ORDER BY value_valuedate"
+
+
 @pytest.mark.parametrize("table", ["transaction", "transaction_breakdown"])
 def test_monthly_conversion(table: str) -> None:
     with get_engine().begin() as connection:
-        rows = connection.execute(
-            text(f"SELECT value_usd FROM {table} ORDER BY value_valuedate")
-        )
+        rows = connection.execute(text(conversion_query(table)))
         assert list(rows.scalars()) == EXPECTED_USD
 
 
 @pytest.mark.parametrize("table", ["trans", "transaction_breakdown"])
 def test_sqlite_conversion(table: str) -> None:
     with closing(sqlite3.connect(output_path / "iati.sqlite")) as db:
-        rows = db.execute(f"SELECT value_usd FROM {table} ORDER BY value_valuedate")
+        rows = db.execute(conversion_query(table))
         assert [row[0] for row in rows] == EXPECTED_USD
 
 
